@@ -1,0 +1,47 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: central
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-central}
+      POSTGRES_DB: central
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U central"]
+      interval: 3s
+      retries: 20
+    restart: unless-stopped
+
+  api:
+    build:
+      context: ./backend
+      args:
+        INSTALAR_DEV: "true"   # inclui pytest na imagem de desenvolvimento
+    environment:
+      DATABASE_URL: postgresql+psycopg://central:${POSTGRES_PASSWORD:-central}@db:5432/central
+      SEED_DEMO: ${SEED_DEMO:-1}
+      SEED_SENHA: ${SEED_SENHA:-demo12345}
+      COOKIE_SEGURO: ${COOKIE_SEGURO:-false}
+      SIMULADOR_ATIVO: ${SIMULADOR_ATIVO:-true}
+    # sem porta publicada: só o "web" fala com a API (e por isso dá para confiar no IP que ele informa)
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8000/api/saude', timeout=2)"]
+      interval: 3s
+      retries: 20
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  web:
+    build: ./frontend
+    ports:
+      - "127.0.0.1:${WEB_PORT:-3000}:8080"   # só acessível deste computador
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  db_data:
