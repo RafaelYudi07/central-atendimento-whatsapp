@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 
 from sqlalchemy import func, or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.canais import Canal, CanalErro
@@ -114,6 +115,48 @@ def receber_mensagem(db: Session, *, empresa_id: int, wa_id: str, texto: str, no
     db.flush()
     publicar_conversa(db, conversa, "mensagem")
     return mensagem
+
+
+def receber_e_gravar(db: Session, **dados) -> Mensagem:
+    """receber_mensagem + commit. Se duas mensagens do mesmo contato novo (ou o mesmo webhook
+    duas vezes) chegarem juntas, o banco recusa a segunda e ela tenta de novo, já achando o que existe."""
+    for tentativa in (1, 2):
+        try:
+            mensagem = receber_mensagem(db, **dados)
+            db.commit()
+            return mensagem
+        except IntegrityError:
+            db.rollback()
+            if tentativa == 2:
+                raise
+
+
+# ordem dos risquinhos: um aviso atrasado nunca faz a mensagem "voltar" (lida não vira entregue)
+_ANTES_DE = {
+    StatusMensagem.enviada: [],
+    StatusMensagem.entregue: [StatusMensagem.enviada],
+    StatusMensagem.lida: [StatusMensagem.enviada, StatusMensagem.entregue],
+    StatusMensagem.falhou: [StatusMensagem.enviada],
+}
+
+
+def atualizar_status(db: Session, *, empresa_id: int, id_externo: str, status: StatusMensagem) -> bool:
+    """Recibo do canal para uma mensagem nossa. Lida vale também para as anteriores da conversa,
+    como no WhatsApp. Devolve False se não mudou nada (desconhecida ou aviso velho)."""
+    alvo = db.scalar(select(Mensagem).where(Mensagem.empresa_id == empresa_id, Mensagem.id_externo == id_externo,
+                                            Mensagem.direcao == Direcao.saida))
+    if alvo is None or alvo.status not in _ANTES_DE[status]:
+        return False
+    if status == StatusMensagem.lida:
+        db.execute(update(Mensagem)
+                   .where(Mensagem.conversa_id == alvo.conversa_id, Mensagem.direcao == Direcao.saida,
+                          Mensagem.id <= alvo.id, Mensagem.status.in_(_ANTES_DE[status]))
+                   .values(status=status))
+    else:
+        alvo.status = status
+    db.flush()
+    publicar_conversa(db, db.get(Conversa, alvo.conversa_id), "status")
+    return True
 
 
 def marcar_lidas(db: Session, *, empresa_id: int, wa_id: str) -> int:

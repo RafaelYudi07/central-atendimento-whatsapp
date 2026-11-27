@@ -1,4 +1,4 @@
-import type { Colega, Contato, Conversa, Mensagem, StatusConversa, Usuario } from "./tipos";
+import type { Canal, Colega, EventoAuditoria, FiltrosAuditoria, Perfil, UsuarioAdmin, Contato, Conversa, Mensagem, StatusConversa, Usuario } from "./tipos";
 
 export class ApiErro extends Error {
   constructor(public status: number, mensagem: string) { super(mensagem); }
@@ -26,6 +26,14 @@ async function chamar<T>(caminho: string, metodo = "GET", corpo?: unknown): Prom
   throw new ApiErro(r.status, mensagem);
 }
 
+/** Monta a query string sem os filtros vazios. */
+export function consulta(filtros: object): string {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(filtros)) if (v !== undefined && v !== null && v !== "") q.set(k, String(v));
+  const s = q.toString();
+  return s ? `?${s}` : "";
+}
+
 export const api = {
   config: () => chamar<{ simulador: boolean }>("/config"),
   eu: () => chamar<Usuario>("/auth/me"),
@@ -47,6 +55,21 @@ export const api = {
   tirarColega: (id: number, usuario: number) => chamar<void>(`/conversas/${id}/participantes/${usuario}`, "DELETE"),
   acompanhar: (id: number, oculto: boolean) => chamar<void>(`/conversas/${id}/acompanhar`, "POST", { oculto }),
   pararDeAcompanhar: (id: number) => chamar<void>(`/conversas/${id}/acompanhar`, "DELETE"),
+  trocarMinhaSenha: (senha_atual: string, nova_senha: string) =>
+    chamar<void>("/auth/senha", "POST", { senha_atual, nova_senha }),
+  usuariosAdmin: () => chamar<UsuarioAdmin[]>("/usuarios/admin"),
+  criarUsuario: (dados: { nome: string; email: string; senha: string; perfil: Perfil }) =>
+    chamar<Usuario>("/usuarios", "POST", dados),
+  atualizarUsuario: (id: number, dados: { nome?: string; perfil?: Perfil; ativo?: boolean }) =>
+    chamar<Usuario>(`/usuarios/${id}`, "PATCH", dados),
+  redefinirSenha: (id: number, nova_senha: string) => chamar<void>(`/usuarios/${id}/redefinir-senha`, "POST", { nova_senha }),
+  encerrarSessoes: (id: number) => chamar<void>(`/usuarios/${id}/encerrar-sessoes`, "POST"),
+  auditoria: (f: FiltrosAuditoria, antesDe?: number) =>
+    chamar<EventoAuditoria[]>(`/auditoria${consulta({ ...f, antes_de_id: antesDe, limite: 50 })}`),
+  urlExportar: (f: FiltrosAuditoria) => `/api/auditoria/exportar${consulta(f)}`,
+  canal: () => chamar<Canal>("/canal"),
+  conectarCanal: () => chamar<Canal>("/canal/conectar", "POST"),
+  desconectarCanal: () => chamar<void>("/canal/desconectar", "POST"),
   simContatos: () => chamar<Contato[]>("/simulador/contatos"),
   simMensagens: (tel: string) => chamar<Mensagem[]>(`/simulador/contatos/${tel}/mensagens`),
   simLidas: (tel: string) => chamar<void>(`/simulador/contatos/${tel}/lidas`, "POST"),

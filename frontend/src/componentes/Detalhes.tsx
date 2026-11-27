@@ -5,9 +5,12 @@ import { Avatar, Icone } from "./Icones";
 
 const quando = (iso: string | null) => iso ? `${dia(iso)}, ${hora(iso)}` : "ainda não";
 
-interface Props { conversa: Conversa | null; agora: number; eu: Usuario; avisar: (t: string) => void; aoMudar: () => void }
+interface Props {
+  conversa: Conversa | null; agora: number; eu: Usuario; avisar: (t: string) => void; aoMudar: () => void;
+  aoAuditar: (conversaId: number) => void;
+}
 
-export function Detalhes({ conversa: c, agora, eu, avisar, aoMudar }: Props) {
+export function Detalhes({ conversa: c, agora, eu, avisar, aoMudar, aoAuditar }: Props) {
   if (!c) return <p className="nada">Abra uma conversa para ver os dados do cliente.</p>;
   const pode = permissoes(c, eu);
   const espera = c.primeira_resposta_em
@@ -48,6 +51,7 @@ export function Detalhes({ conversa: c, agora, eu, avisar, aoMudar }: Props) {
           <dt>Assumida em</dt><dd>{quando(c.assumida_em)}</dd>
           <dt>Encerrada em</dt><dd>{quando(c.encerrada_em)}</dd>
         </dl>
+        {eu.perfil === "gestor" && <button className="bt leve" onClick={() => aoAuditar(c.id)}><Icone nome="escudo" tam={18} /> Quem fez o quê neste atendimento</button>}
       </section>
     </div>
   );

@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.db import get_db
 from app.eventos import central
-from app.routers import auditoria, auth, conversas, simulador, tempo_real, usuarios
+from app.routers import auditoria, auth, canal, conversas, simulador, tempo_real, usuarios, webhooks
 
 
 @asynccontextmanager
@@ -19,7 +19,7 @@ async def ciclo_de_vida(_: FastAPI):
 
 app = FastAPI(
     title="Central de Atendimento WhatsApp",
-    version="0.4.0",
+    version="0.5.0",
     description="Atendimento multiatendente sobre WhatsApp: perfis de acesso, filas, transferência e auditoria.",
     docs_url="/api/docs",
     openapi_url="/api/openapi.json",
@@ -27,7 +27,7 @@ app = FastAPI(
     lifespan=ciclo_de_vida,
 )
 
-for modulo in (auth, usuarios, auditoria, conversas, simulador, tempo_real):
+for modulo in (auth, usuarios, auditoria, conversas, simulador, tempo_real, canal, webhooks):
     app.include_router(modulo.router)
 
 

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiErro } from "../api";
 import { useTempoReal } from "../tempoReal";
 import type { Conversa, Evento, Usuario } from "../tipos";
+import { type Abrir, Administracao, MinhaSenha } from "./Administracao";
 import { CelularCliente } from "./CelularCliente";
 import { Chat, type Guardada } from "./Chat";
 import { Detalhes } from "./Detalhes";
@@ -24,6 +25,8 @@ export function CaixaDeEntrada({ eu, simulador, aoSair, aoMudarPerfil }: Props) 
   const [inicial, setInicial] = useState<Conversa | null>(null);
   const [detalhe, setDetalhe] = useState<Conversa | null>(null);
   const [toast, setToast] = useState("");
+  const [admin, setAdmin] = useState<Abrir | null>(null);
+  const [minhaSenha, setMinhaSenha] = useState(false);
   const [agora, setAgora] = useState(Date.now());
   const rascunhos = useRef(new Map<string, string>());
   const guardadas = useRef(new Map<number, Guardada>());
@@ -86,10 +89,12 @@ export function CaixaDeEntrada({ eu, simulador, aoSair, aoMudarPerfil }: Props) 
     if (motivo) avisar(motivo);
   }, [avisar]);
 
+  const fecharAdmin = useCallback(() => setAdmin(null), []);
+
   return (
     <div className="app" data-painel={painel} data-lado={ladoAberto ? "aberto" : "fechado"}>
       <ListaConversas {...{ eu, fila, minhas, equipe, encerradas, aba, setAba, abertaId, abrir, agora, ligacao, pendentes }}
-        aoSair={() => aoSair().catch((e) => avisar((e as Error).message))} />
+        aoSair={() => aoSair().catch((e) => avisar((e as Error).message))} aoAdmin={setAdmin} aoMinhaSenha={() => setMinhaSenha(true)} />
       {abertaId === null
         ? <main className="chat vazio"><div>
             <img src="/icone.svg" alt="" width="72" height="72" />
@@ -110,8 +115,11 @@ export function CaixaDeEntrada({ eu, simulador, aoSair, aoMudarPerfil }: Props) 
         {lado === "celular" && simulador
           ? <CelularCliente versao={versaoSim} telefoneAberto={detalhe?.contato.telefone ?? null}
               alheia={!!detalhe && (!detalhe.pode_ler || detalhe.meu_acompanhamento !== null)} />
-          : <Detalhes conversa={detalhe} agora={agora} eu={eu} avisar={avisar} aoMudar={() => { setVersao((v) => v + 1); agendar(); }} />}
+          : <Detalhes conversa={detalhe} agora={agora} eu={eu} avisar={avisar} aoMudar={() => { setVersao((v) => v + 1); agendar(); }}
+              aoAuditar={(id) => setAdmin({ aba: "auditoria", filtro: { atendimento: String(id) } })} />}
       </aside>
+      {admin && eu.perfil === "gestor" && <Administracao eu={eu} abrir={admin} agora={agora} avisar={avisar} aoFechar={fecharAdmin} />}
+      {minhaSenha && <MinhaSenha avisar={avisar} aoFechar={() => setMinhaSenha(false)} />}
       <div className="toast" role="status" data-visivel={!!toast}>{toast}</div>
     </div>
   );

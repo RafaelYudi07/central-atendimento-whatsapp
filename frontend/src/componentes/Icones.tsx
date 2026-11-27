@@ -22,6 +22,10 @@ const TRACOS = {
   baixo: "M6 9l6 6 6-6",
   relogio: "M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 8v4l3 2",
   seta: "M7 17L17 7M9 7h8v8",
+  escudo: "M12 3l8 3v6c0 4.500-3.400 8-8 9-4.600-1-8-4.500-8-9V6zM9 12l2 2 4-4",
+  chave: "M8 15a4 4 0 1 1 0-8 4 4 0 0 1 0 8zM11.500 11H21M18 11v3M15 11v2",
+  baixar: "M12 4v11M7 10l5 5 5-5M5 20h14",
+  celular: "M8 2h8a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1zM11 18.500h2",
 } as const;
 
 export type NomeIcone = keyof typeof TRACOS;

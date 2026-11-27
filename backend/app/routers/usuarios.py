@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
@@ -7,7 +9,8 @@ from app.db import get_db
 from app.deps import exigir_perfil, ip_cliente, usuario_atual
 from app.eventos import central, publicar_sessoes
 from app.models import Acompanhamento, Conversa, Participante, Perfil, Sessao, StatusConversa, Usuario
-from app.schemas import ColegaOut, RedefinirSenhaIn, UsuarioAtualizarIn, UsuarioCriarIn, UsuarioOut
+from app.schemas import (ColegaOut, RedefinirSenhaIn, UsuarioAdminOut, UsuarioAtualizarIn, UsuarioCriarIn,
+                         UsuarioOut)
 from app.security import hash_senha
 
 router = APIRouter(prefix="/api/usuarios", tags=["usuários"])
@@ -22,10 +25,13 @@ def _buscar_da_empresa(db: Session, usuario_id: int, empresa_id: int) -> Usuario
     return alvo
 
 
-def _revogar_sessoes(db: Session, usuario_id: int) -> None:
-    db.execute(update(Sessao)
-               .where(Sessao.usuario_id == usuario_id, Sessao.revogada_em.is_(None))
-               .values(revogada_em=func.now()))
+def _revogar_sessoes(db: Session, usuario_id: int) -> int:
+    """Encerra as sessões abertas e devolve quantas eram (as já vencidas não contam)."""
+    return len(db.execute(update(Sessao)
+                          .where(Sessao.usuario_id == usuario_id, Sessao.revogada_em.is_(None),
+                                 Sessao.expira_em > func.now())
+                          .values(revogada_em=func.now())
+                          .returning(Sessao.id)).all())
 
 
 def _sair_das_conversas(db: Session, usuario_id: int) -> None:
@@ -59,6 +65,23 @@ def equipe(usuario: Usuario = Depends(usuario_atual), db: Session = Depends(get_
     return [ColegaOut(id=u.id, nome=u.nome, perfil=u.perfil, online=u.id in online, em_atendimento=n)
             for u, n in db.execute(select(Usuario, carga).where(Usuario.empresa_id == usuario.empresa_id,
                                                                 Usuario.ativo.is_(True)).order_by(Usuario.nome))]
+
+
+@router.get("/admin", response_model=list[UsuarioAdminOut])
+def listar_para_gestao(gestor: Usuario = Depends(so_gestor), db: Session = Depends(get_db)):
+    """Todos da empresa, inclusive inativos, com último acesso e sessões abertas."""
+    agora = datetime.now(timezone.utc)
+    ultimo = (select(func.max(Sessao.criado_em)).where(Sessao.usuario_id == Usuario.id)
+              .correlate(Usuario).scalar_subquery())
+    abertas = (select(func.count()).select_from(Sessao)
+               .where(Sessao.usuario_id == Usuario.id, Sessao.revogada_em.is_(None), Sessao.expira_em > agora)
+               .correlate(Usuario).scalar_subquery())
+    online = central.online(gestor.empresa_id)
+    linhas = db.execute(select(Usuario, ultimo, abertas).where(Usuario.empresa_id == gestor.empresa_id)
+                        .order_by(Usuario.ativo.desc(), Usuario.nome))
+    return [UsuarioAdminOut(id=u.id, empresa_id=u.empresa_id, nome=u.nome, email=u.email, perfil=u.perfil,
+                            ativo=u.ativo, ultimo_acesso=ua, sessoes_ativas=n, online=u.id in online)
+            for u, ua, n in linhas]
 
 
 @router.post("", response_model=UsuarioOut, status_code=status.HTTP_201_CREATED)
@@ -116,4 +139,18 @@ def redefinir_senha(usuario_id: int, dados: RedefinirSenhaIn, request: Request,
     publicar_sessoes(db, alvo.id)
     registrar(db, "senha_redefinida", empresa_id=gestor.empresa_id, ator_id=gestor.id,
               alvo_tipo="usuario", alvo_id=alvo.id, ip=ip_cliente(request))
+    db.commit()
+
+
+@router.post("/{usuario_id}/encerrar-sessoes", status_code=status.HTTP_204_NO_CONTENT)
+def encerrar_sessoes(usuario_id: int, request: Request, gestor: Usuario = Depends(so_gestor),
+                     db: Session = Depends(get_db)):
+    """Desloga a pessoa de todos os dispositivos (celular perdido, computador compartilhado...)."""
+    alvo = _buscar_da_empresa(db, usuario_id, gestor.empresa_id)
+    if alvo.id == gestor.id:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Para sair da sua conta, use o botão Sair")
+    quantas = _revogar_sessoes(db, alvo.id)
+    publicar_sessoes(db, alvo.id)
+    registrar(db, "sessoes_encerradas", empresa_id=gestor.empresa_id, ator_id=gestor.id,
+              alvo_tipo="usuario", alvo_id=alvo.id, detalhes={"quantidade": quantas}, ip=ip_cliente(request))
     db.commit()

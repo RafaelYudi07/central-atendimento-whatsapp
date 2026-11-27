@@ -35,6 +35,13 @@ class UsuarioOut(BaseModel):
     ativo: bool
 
 
+class UsuarioAdminOut(UsuarioOut):
+    """O que o gestor vê na tela de usuários."""
+    ultimo_acesso: datetime | None
+    sessoes_ativas: int
+    online: bool
+
+
 class ColegaOut(BaseModel):
     """O que a tela de transferência mostra para escolher alguém."""
     id: int

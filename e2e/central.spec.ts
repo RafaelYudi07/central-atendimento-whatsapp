@@ -7,14 +7,14 @@ const paginas: Page[] = [];
 const erros: string[] = [];
 
 /** Cada pessoa usa um navegador separado, com os próprios cookies. */
-async function entrar(browser: Browser, email: string, tamanho = { width: 1400, height: 860 }): Promise<Page> {
+async function entrar(browser: Browser, email: string, tamanho = { width: 1400, height: 860 }, senha = "demo12345"): Promise<Page> {
   const page = await (await browser.newContext({ viewport: tamanho })).newPage();
   paginas.push(page);
   page.on("pageerror", (e) => erros.push(`${email}: ${e.message}`));
   page.on("console", (m) => { if (m.type() === "error" && /Content Security|Uncaught|Warning:/.test(m.text())) erros.push(m.text()); });
   await page.goto("/");
   await page.getByLabel("E-mail").fill(email);
-  await page.getByLabel("Senha").fill("demo12345");
+  await page.getByLabel("Senha").fill(senha);
   await page.getByRole("button", { name: "Entrar", exact: true }).click();
   await expect(page.getByRole("tab", { name: /^Fila/ })).toBeVisible();
   return page;
@@ -396,3 +396,114 @@ test("pesquisa, tema e painel lateral", async ({ browser }) => {
   await ana.getByRole("button", { name: "Ver cliente" }).click();
   await expect.poll(largura).toBe(0);
 });
+
+// ---------- etapa 5: administração ----------
+
+async function abrirAdmin(p: Page, item: "Usuários" | "Auditoria") {
+  await p.getByRole("button", { name: "Mais opções" }).first().click();
+  await p.getByRole("menuitem", { name: item }).click();
+  await expect(p.getByRole("region", { name: "Administração" })).toBeVisible();
+}
+
+test("gestor cria usuário, a pessoa entra, e desativar derruba na hora", async ({ browser }) => {
+  const n = ++contador;
+  const nome = `Carla Teste ${n}`, email = `carla${n}@demo.example`;
+  const gestor = await entrar(browser, "gestor@demo.example");
+  await abrirAdmin(gestor, "Usuários");
+  await gestor.getByRole("button", { name: "Novo usuário" }).click();
+  const janela = gestor.getByRole("dialog", { name: "Novo usuário" });
+  await janela.getByLabel("Nome").fill(nome);
+  await janela.getByLabel("E-mail").fill(email);
+  await janela.getByLabel("Senha inicial").fill("senha-e2e-123");
+  await janela.getByRole("button", { name: "Criar" }).click();
+  const linha = gestor.getByRole("button", { name: `Editar ${nome}` });
+  await expect(linha).toContainText("nunca entrou");
+
+  const carla = await entrar(browser, email, undefined, "senha-e2e-123");
+  await gestor.evaluate(() => dispatchEvent(new Event("focus"))); // gestor volta para a aba
+  await expect(linha).toContainText(/online agora|aparelho conectado/);
+  await expect(carla.getByRole("menuitem")).toHaveCount(0);
+
+  await linha.click();
+  gestor.once("dialog", (d) => void d.accept());
+  await gestor.getByRole("button", { name: "Desativar conta" }).click();
+  await expect(carla.getByLabel("E-mail")).toBeVisible(); // caiu para a tela de login sem recarregar
+  await expect(linha).toContainText("desativado");
+
+  await gestor.getByRole("tab", { name: "Auditoria" }).click();
+  await gestor.getByLabel("Pessoa").selectOption({ label: `${nome} (desativado)` });
+  const eventos = gestor.locator(".eventos");
+  await expect(eventos).toContainText(`alterou ${nome}: desativou a conta`);
+  await expect(eventos).toContainText(`${nome} entrou no sistema`);
+  await expect(eventos).toContainText(`criou o usuário ${nome} (${email}, atendente)`);
+  await expect(eventos.locator("li[data-alerta]")).toContainText("desativou a conta");
+});
+
+test("administração e trocar senha também funcionam no celular", async ({ browser }) => {
+  const gestor = await entrar(browser, "gestor@demo.example", { width: 390, height: 844 });
+  await abrirAdmin(gestor, "Auditoria");
+  await expect(gestor.locator(".registro").first()).toBeVisible();
+  await gestor.getByRole("button", { name: "Voltar ao atendimento" }).click();
+  await gestor.getByRole("button", { name: "Mais opções" }).first().click();
+  await gestor.getByRole("menuitem", { name: "Trocar minha senha" }).click();
+  await expect(gestor.getByRole("dialog", { name: "Trocar minha senha" }).getByLabel("Senha atual")).toBeVisible();
+});
+
+test("atendente não vê administração e o servidor também recusa", async ({ browser }) => {
+  const ana = await entrar(browser, "ana@demo.example");
+  await ana.getByRole("button", { name: "Mais opções" }).first().click();
+  await expect(ana.getByRole("menuitem")).toHaveText(["Trocar minha senha"]);
+  expect((await ana.request.get("/api/usuarios/admin")).status()).toBe(403);
+  expect((await ana.request.get("/api/auditoria/exportar")).status()).toBe(403);
+});
+
+test("auditoria de um atendimento pelo painel lateral, e exportar fica registrado", async ({ browser }) => {
+  const c = novoCliente();
+  const ana = await entrar(browser, "ana@demo.example");
+  const gestor = await entrar(browser, "gestor@demo.example");
+  await clienteNovoEscreve(gestor, c, "Preciso de ajuda");
+  await naLista(ana, c.nome).click();
+  await ana.getByRole("button", { name: "Assumir conversa" }).click();
+  await responder(ana, "Pois não?");
+
+  await gestor.getByRole("tab", { name: "Equipe" }).click();
+  await naLista(gestor, c.nome).click();
+  await gestor.getByRole("tab", { name: "Cliente" }).click();
+  await gestor.getByRole("button", { name: "Quem fez o quê neste atendimento" }).click();
+  const eventos = gestor.locator(".eventos");
+  await expect(eventos).toContainText(/Ana Atendente assumiu o atendimento nº \d+/);
+  await expect(eventos.locator(".registro")).toHaveCount(1); // só deste atendimento
+
+  const [arquivo] = await Promise.all([gestor.waitForEvent("download"), gestor.getByRole("link", { name: "Exportar CSV" }).click()]);
+  const csv = (await (await arquivo.createReadStream()).toArray()).join("");
+  expect(csv).toContain("id;data_hora_utc;quem");
+  expect(csv).toContain("conversa_assumida");
+  await gestor.getByRole("button", { name: "Limpar" }).click();
+  await expect(eventos).toContainText("Gabriela Gestora exportou a auditoria (1 linhas)");
+});
+
+test("trocar a própria senha desconecta os outros aparelhos, não este", async ({ browser }) => {
+  const n = ++contador;
+  const email = `troca${n}@demo.example`;
+  const gestor = await entrar(browser, "gestor@demo.example");
+  expect((await gestor.request.post("/api/usuarios", { data: { nome: `Troca ${n}`, email, senha: "senha-velha-1", perfil: "atendente" } })).status()).toBe(201);
+  const aqui = await entrar(browser, email, undefined, "senha-velha-1");
+  const outro = await entrar(browser, email, undefined, "senha-velha-1");
+
+  await aqui.getByRole("button", { name: "Mais opções" }).first().click();
+  await aqui.getByRole("menuitem", { name: "Trocar minha senha" }).click();
+  const janela = aqui.getByRole("dialog", { name: "Trocar minha senha" });
+  await janela.getByLabel("Senha atual").fill("senha-velha-1");
+  await janela.getByLabel("Nova senha", { exact: true }).fill("senha-nova-22");
+  await janela.getByLabel("Repita a nova senha").fill("senha-nova-2X");
+  await janela.getByRole("button", { name: "Trocar senha" }).click();
+  await expect(janela.getByRole("alert")).toHaveText("A confirmação não bate com a nova senha.");
+  await janela.getByLabel("Repita a nova senha").fill("senha-nova-22");
+  await janela.getByRole("button", { name: "Trocar senha" }).click();
+  await expect(aqui.locator(".toast")).toContainText("Senha trocada");
+
+  await expect(outro.getByLabel("E-mail")).toBeVisible();          // o outro aparelho caiu
+  await expect(aqui.getByRole("tab", { name: /^Fila/ })).toBeVisible(); // este continua
+  await entrar(browser, email, undefined, "senha-nova-22");
+});
+

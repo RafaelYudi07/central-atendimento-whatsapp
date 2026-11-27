@@ -1,8 +1,11 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { api } from "../api";
 import type { Ligacao } from "../tempoReal";
 import { aplicarTema, estaEscuro, temaSalvo } from "../tema";
-import type { Conversa, Usuario } from "../tipos";
+import type { Canal, Conversa, Usuario } from "../tipos";
 import { combina, duracao, horaOuDia, nomeDe, primeiroNome, urgencia } from "../util";
+import { type Abrir, Menu } from "./Administracao";
+import { ConectarWhatsapp } from "./ConectarWhatsapp";
 import { Avatar, Icone } from "./Icones";
 
 export type Aba = "fila" | "minhas" | "equipe" | "encerradas";
@@ -11,6 +14,7 @@ interface Props {
   eu: Usuario; fila: Conversa[] | null; minhas: Conversa[]; equipe: Conversa[]; encerradas: Conversa[] | null;
   aba: Aba; setAba: (a: Aba) => void; abertaId: number | null; abrir: (c: Conversa) => void;
   agora: number; ligacao: Ligacao; pendentes: number; aoSair: () => void;
+  aoAdmin: (a: Abrir) => void; aoMinhaSenha: () => void;
 }
 
 const VAZIO: Record<Aba, string> = {
@@ -38,6 +42,21 @@ function useDeslizar(ids: string) {
   return ul;
 }
 
+const FORA = new Set<Canal["estado"]>(["close", "connecting", "inexistente", "erro"]);
+
+/** Situação do número de WhatsApp. Só existe para a empresa dona do número (as outras recebem 404). */
+function useCanal() {
+  const [canal, setCanal] = useState<Canal | null>(null);
+  useEffect(() => {
+    let vale = true;
+    const conferir = () => api.canal().then((c) => vale && setCanal(c), () => {});
+    void conferir();
+    const t = setInterval(conferir, 60_000);
+    return () => { vale = false; clearInterval(t); };
+  }, []);
+  return [canal, setCanal] as const;
+}
+
 export function ListaConversas(p: Props) {
   const [busca, setBusca] = useState("");
   const [tema, setTema] = useState(temaSalvo);
@@ -47,6 +66,10 @@ export function ListaConversas(p: Props) {
   if (p.eu.perfil !== "atendente") abas.push(["equipe", "Equipe", 0]);
   abas.push(["encerradas", "Encerradas", 0]);
   const escuro = estaEscuro(tema);
+  const [canal, setCanal] = useCanal();
+  const [conectando, setConectando] = useState(false);
+  const gestor = p.eu.perfil === "gestor";
+  const evolution = canal?.provedor === "evolution";
 
   function trocarTema() {
     const novo = escuro ? "claro" : "escuro";
@@ -58,10 +81,21 @@ export function ListaConversas(p: Props) {
       <header>
         <Avatar nome={p.eu.nome} chave={p.eu.id} online={p.ligacao === "ligado"} />
         <div className="quem"><strong>{p.eu.nome}</strong><small>{p.eu.perfil}</small></div>
+        {gestor && evolution &&
+          <button className="redondo" onClick={() => setConectando(true)} aria-label="WhatsApp da empresa" title="WhatsApp da empresa"
+            data-alerta={FORA.has(canal.estado) || undefined}><Icone nome="celular" /></button>}
         <button className="redondo" onClick={trocarTema} aria-label={escuro ? "Usar tema claro" : "Usar tema escuro"} title={escuro ? "Tema claro" : "Tema escuro"}><Icone nome={escuro ? "sol" : "lua"} /></button>
         <button className="redondo" onClick={p.aoSair} aria-label="Sair" title="Sair"><Icone nome="sair" /></button>
+        <Menu itens={[
+          ...(gestor ? [["Usuários", () => p.aoAdmin({ aba: "usuarios" })], ["Auditoria", () => p.aoAdmin({ aba: "auditoria" })]] as [string, () => void][] : []),
+          ["Trocar minha senha", p.aoMinhaSenha],
+        ]} />
       </header>
       {p.ligacao === "caiu" && <p className="faixa" role="alert">Sem conexão em tempo real. Reconectando…</p>}
+      {evolution && FORA.has(canal.estado) && (gestor
+        ? <button className="faixa perigo" onClick={() => setConectando(true)}>WhatsApp desconectado: as mensagens dos clientes não estão chegando. <u>Conectar</u></button>
+        : <p className="faixa perigo" role="alert">WhatsApp desconectado: as mensagens dos clientes não estão chegando. Avise o gestor.</p>)}
+      {conectando && <ConectarWhatsapp aoFechar={() => setConectando(false)} aoMudar={setCanal} />}
       <label className="busca"><Icone nome="busca" tam={18} />
         <input type="search" aria-label="Pesquisar conversas" placeholder="Pesquisar nome, número ou mensagem" value={busca} onChange={(e) => setBusca(e.target.value)} />
       </label>

@@ -4,7 +4,6 @@ Só existe com SIMULADOR_ATIVO=true. Age sempre na empresa de quem está logado.
 """
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from app.config import settings
@@ -13,7 +12,7 @@ from app.deps import usuario_atual
 from app.models import Contato, Conversa, Mensagem, StatusMensagem, TipoMensagem, Usuario
 from app.routers.conversas import mensagem_out
 from app.schemas import ContatoOut, MensagemOut, MensagemSimuladaOut, SimularMensagemIn
-from app.servicos.conversas import marcar_lidas, receber_mensagem
+from app.servicos.conversas import marcar_lidas, receber_e_gravar
 
 
 def simulador_ligado() -> None:
@@ -28,18 +27,9 @@ router = APIRouter(prefix="/api/simulador", tags=["simulador"], dependencies=[De
 def cliente_escreve(dados: SimularMensagemIn, usuario: Usuario = Depends(usuario_atual),
                     db: Session = Depends(get_db)):
     """Finge que um cliente mandou uma mensagem para o WhatsApp da empresa."""
-    empresa_id = usuario.empresa_id
-    for tentativa in (1, 2):
-        try:
-            m = receber_mensagem(db, empresa_id=empresa_id, wa_id=dados.telefone, texto=dados.texto,
-                                 nome=dados.nome, telefone=dados.telefone)
-            db.commit()
-            return MensagemSimuladaOut(conversa_id=m.conversa_id, mensagem_id=m.id)
-        except IntegrityError:
-            # duas mensagens do mesmo contato novo ao mesmo tempo: a segunda tenta de novo
-            db.rollback()
-            if tentativa == 2:
-                raise
+    m = receber_e_gravar(db, empresa_id=usuario.empresa_id, wa_id=dados.telefone, texto=dados.texto,
+                         nome=dados.nome, telefone=dados.telefone)
+    return MensagemSimuladaOut(conversa_id=m.conversa_id, mensagem_id=m.id)
 
 
 @router.get("/contatos", response_model=list[ContatoOut])

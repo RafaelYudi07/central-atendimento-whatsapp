@@ -2,7 +2,7 @@
 
 Plataforma de atendimento multiatendente sobre o WhatsApp: um número da empresa, várias pessoas atendendo ao mesmo tempo, perfis de acesso, transferência de conversas, supervisão e rastreabilidade de cada ação.
 
-> 🚧 Em construção. Concluídas: **4 de 6 etapas**.
+> ✅ As 6 etapas planejadas estão concluídas.
 
 ![Caixa de entrada](docs/caixa-de-entrada.png)
 
@@ -14,8 +14,8 @@ Plataforma de atendimento multiatendente sobre o WhatsApp: um número da empresa
 | 2 | Conversas, fila e simulador de clientes | ✅ |
 | 3 | Caixa de entrada em tempo real (React + WebSocket) | ✅ |
 | 4 | Transferência, vários atendentes na conversa, notas internas, modo oculto | ✅ |
-| 5 | Telas de auditoria e administração | ⏳ |
-| 6 | Conector WhatsApp (Evolution API, depois a Cloud API oficial) | ⏳ |
+| 5 | Telas de auditoria e administração | ✅ |
+| 6 | Conector WhatsApp: Evolution API (QR Code) e Cloud API oficial da Meta | ✅ |
 
 ## Perfis de acesso
 
@@ -34,7 +34,9 @@ Plataforma de atendimento multiatendente sobre o WhatsApp: um número da empresa
 | Ver usuários inativos | ❌ | ❌ | ✅ |
 | Criar, editar e desativar usuários | ❌ | ❌ | ✅ |
 | Redefinir senha de outro usuário | ❌ | ❌ | ✅ |
-| Consultar a auditoria | ❌ | ❌ | ✅ |
+| Desconectar alguém de todos os aparelhos | ❌ | ❌ | ✅ |
+| Consultar e exportar a auditoria | ❌ | ❌ | ✅ |
+| Trocar a própria senha | ✅ | ✅ | ✅ |
 
 As permissões são checadas no servidor, em cada rota. Cada empresa só enxerga os próprios dados: um recurso de outra empresa responde 404, como se não existisse.
 
@@ -46,6 +48,7 @@ As permissões são checadas no servidor, em cada rota. Cada empresa só enxerga
 - **Proteção contra força bruta.** Depois de 5 falhas em 15 minutos para o mesmo e-mail, o login responde `429`.
 - **Auditoria somente-inserção.** Um gatilho no PostgreSQL bloqueia `UPDATE` e `DELETE` na tabela. Nem a aplicação consegue adulterar o histórico. São registrados: login, falha, bloqueio, logout, troca e redefinição de senha, criação e alteração de usuário (com antes e depois), conversa assumida, transferida, devolvida e encerrada, quem entrou e saiu dela, e cada acompanhamento (visível ou oculto).
 - **O gestor não se tranca para fora.** Ele não pode desativar nem rebaixar a própria conta.
+- **Exportar também deixa rastro.** Baixar a auditoria em CSV gera um evento com os filtros usados e o número de linhas. Células que começam com `=`, `+`, `-` ou `@` saem neutralizadas, para um nome de usuário malicioso não virar fórmula no Excel.
 
 ## Atendimento
 
@@ -58,7 +61,7 @@ cliente escreve ──► aguardando ──assumir──► em_atendimento ─�
 - **Uma conversa aberta por contato**, garantida por índice único parcial no banco, mesmo com mensagens chegando ao mesmo tempo.
 - **Webhook repetido não duplica mensagem.** O `id_externo` é único por empresa.
 - **Falha de envio fica registrada** como `falhou` e não conta como primeira resposta.
-- **Canal trocável.** O atendimento conversa com um contrato (`app/canais/base.py`). Hoje quem responde é o simulador; Evolution API e Cloud API entram sem mudar as regras.
+- **Canal trocável.** O atendimento conversa com um contrato (`app/canais/base.py`). Simulador, Evolution API e Cloud API oficial implementam o mesmo contrato; trocar é mudar uma variável (`CANAL`), sem tocar nas regras.
 - **Horários guardados** para as métricas: abertura, assumida, primeira resposta e encerramento.
 
 ## Equipe na mesma conversa
@@ -82,6 +85,39 @@ Supervisor e gestor podem acompanhar uma conversa sem que a equipe perceba. Para
 | Escolha antes de ler | Transferência |
 |---|---|
 | ![](docs/modo-oculto.png) | ![](docs/transferir.png) |
+
+## Administração
+
+Pelo menu ⋮, o gestor abre uma tela cheia por cima do atendimento. O tempo real continua funcionando por baixo.
+
+**Usuários.** Criar com senha inicial gerada na hora, mudar o perfil, redefinir a senha, desconectar de todos os aparelhos, desativar e reativar. A lista mostra quem está online, o último acesso e quantos aparelhos estão conectados. Desativar ou desconectar derruba a pessoa na hora, sem esperar ela recarregar a página.
+
+**Auditoria.** Cada registro vira uma frase ("Ana assumiu o atendimento nº 12"), agrupada por dia. Os filtros são por ação, pessoa (o que ela fez e o que fizeram com ela), período e atendimento. Desativações, leitura em modo oculto, falhas de login e WhatsApp desconectado aparecem em destaque. No painel do cliente, o gestor tem o botão *Quem fez o quê neste atendimento*.
+
+Todos podem trocar a própria senha. Os outros aparelhos são desconectados e o atual continua.
+
+| Usuários | Auditoria |
+|---|---|
+| ![](docs/usuarios.png) | ![](docs/auditoria.png) |
+
+## WhatsApp de verdade
+
+![Conectar o WhatsApp por QR Code](docs/conectar-whatsapp.png)
+
+Dois conectores prontos, escolhidos por `CANAL`:
+
+| | Evolution API | Cloud API (Meta) |
+|---|---|---|
+| Custo | grátis | cobra por conversa iniciada pela empresa |
+| Como conecta | o gestor lê um QR Code na própria central | app no Meta for Developers |
+| Oficial | não: use um número dedicado (risco de bloqueio) | sim |
+| Para quê | demonstração, testes, operação pequena | uso real em empresa |
+
+- **Webhooks autenticados.** A Evolution manda um segredo em cabeçalho, comparado em tempo constante. Na Meta, cada aviso tem a assinatura HMAC-SHA256 do corpo conferida com o App Secret. Sem credencial válida, nada entra.
+- **Mesmo caminho do simulador.** Cada provedor traduz o próprio formato para `MensagemRecebida` ou `StatusRecebido`, e daí em diante valem as mesmas regras: fila, uma conversa por contato, webhook repetido não duplica.
+- **Risquinhos de verdade.** Entregue e lida chegam pelo webhook. Um aviso atrasado nunca faz o risquinho voltar (lida não vira entregue), e "lida" vale também para as mensagens anteriores, como no WhatsApp.
+- **Só o que é conversa.** Grupos, status, canais, reações e mensagens enviadas pelo próprio celular ficam de fora. Foto, áudio e documento aparecem como aviso, com a legenda, porque a central ainda não mostra arquivos.
+- **Número caiu, todo mundo sabe.** Se a Evolution desconectar, a equipe vê um aviso vermelho e o gestor reconecta pelo QR. Conectar e desconectar vão para a auditoria.
 
 ## Tempo real
 
@@ -124,7 +160,10 @@ Familiar para quem já usa um mensageiro no computador.
 | `POST` | `/api/usuarios` | gestor |
 | `PATCH` | `/api/usuarios/{id}` | gestor |
 | `POST` | `/api/usuarios/{id}/redefinir-senha` | gestor |
-| `GET` | `/api/auditoria?acao=&ator_id=&desde=&ate=&antes_de_id=&limite=` | gestor |
+| `GET` | `/api/usuarios/admin` | gestor |
+| `POST` | `/api/usuarios/{id}/encerrar-sessoes` | gestor |
+| `GET` | `/api/auditoria?acao=&ator_id=&pessoa_id=&alvo_tipo=&alvo_id=&desde=&ate=&antes_de_id=&limite=` | gestor |
+| `GET` | `/api/auditoria/exportar` (mesmos filtros, CSV) | gestor |
 | `GET` | `/api/conversas?status=&minhas=&limite=` | logado (conforme o perfil) |
 | `GET` | `/api/conversas/{id}` | quem pode ver |
 | `GET` | `/api/conversas/{id}/mensagens?antes_de_id=&limite=` | quem pode ver |
@@ -141,6 +180,11 @@ Familiar para quem já usa um mensageiro no computador.
 | `GET` | `/api/simulador/contatos` | logado, com o simulador ligado |
 | `GET` | `/api/simulador/contatos/{telefone}/mensagens` | logado, com o simulador ligado |
 | `POST` | `/api/simulador/contatos/{telefone}/lidas` | logado, com o simulador ligado |
+| `GET` | `/api/canal` | logado, da empresa do número |
+| `POST` | `/api/canal/conectar` | gestor (Evolution) |
+| `POST` | `/api/canal/desconectar` | gestor (Evolution) |
+| `POST` | `/api/webhooks/evolution` | Evolution, com o segredo `WEBHOOK_TOKEN` |
+| `GET` `POST` | `/api/webhooks/meta` | Meta, com assinatura HMAC |
 | `WS` | `/api/ws` | logado |
 | `GET` | `/api/config` | todos |
 | `GET` | `/api/saude` | todos |
@@ -175,6 +219,27 @@ Com `SIMULADOR_ATIVO=true` dá para testar sem número de WhatsApp: a aba **Simu
 
 Deixe desligado em produção: qualquer usuário logado pode ler o celular de qualquer cliente por ele, inclusive sem passar pela auditoria. Desligado, as rotas respondem 404.
 
+### Ligar um número de WhatsApp (Evolution API)
+
+Use um número só para o atendimento, nunca o pessoal ou o principal da empresa. No `.env`:
+
+```bash
+CANAL=evolution
+SIMULADOR_ATIVO=false
+EVOLUTION_API_KEY=   # openssl rand -hex 32
+WEBHOOK_TOKEN=       # openssl rand -hex 32 (outro)
+```
+
+```bash
+docker compose --profile whatsapp up -d --build
+```
+
+Entre como gestor, clique no ícone do celular no topo da lista e leia o QR Code em **Dispositivos conectados**. A Evolution não fica exposta para fora: só a API da central fala com ela.
+
+### Cloud API oficial
+
+Crie um app no Meta for Developers com o produto WhatsApp e preencha `CANAL=cloud_api`, `META_TOKEN`, `META_PHONE_NUMBER_ID`, `META_APP_SECRET` e `META_VERIFY_TOKEN`. A URL do webhook é `https://SEU-DOMINIO/api/webhooks/meta`: a Meta exige HTTPS público, então a central precisa estar publicada atrás de um domínio.
+
 ## Testes
 
 Os testes rodam contra um PostgreSQL real, porque o gatilho da auditoria e o JSONB dependem dele. Eles usam um banco separado, `central_test`, recriado a cada execução.
@@ -204,9 +269,9 @@ backend/
 │   ├── security.py        # Argon2 e tokens de sessão
 │   ├── audit.py           # registro de eventos
 │   ├── eventos.py         # tempo real: NOTIFY/LISTEN e WebSocket
-│   ├── canais/            # contrato do canal de mensagens e o simulador
+│   ├── canais/            # contrato do canal: simulador, Evolution API e Cloud API
 │   ├── servicos/          # regras de atendimento
-│   ├── routers/           # auth, usuários, auditoria, conversas, simulador
+│   ├── routers/           # auth, usuários, auditoria, conversas, simulador, canal, webhooks
 │   └── seed.py            # empresa de demonstração
 ├── alembic/versions/      # migrações (inclui o gatilho da auditoria)
 └── tests/                 # testes de API contra PostgreSQL

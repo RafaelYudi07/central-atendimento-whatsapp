@@ -24,6 +24,15 @@ services:
       SEED_SENHA: ${SEED_SENHA:-demo12345}
       COOKIE_SEGURO: ${COOKIE_SEGURO:-false}
       SIMULADOR_ATIVO: ${SIMULADOR_ATIVO:-true}
+      # WhatsApp de verdade (veja "Ligar um número de WhatsApp" no README)
+      CANAL: ${CANAL:-simulador}
+      WHATSAPP_EMPRESA_ID: ${WHATSAPP_EMPRESA_ID:-1}
+      EVOLUTION_API_KEY: ${EVOLUTION_API_KEY:-}
+      WEBHOOK_TOKEN: ${WEBHOOK_TOKEN:-}
+      META_TOKEN: ${META_TOKEN:-}
+      META_PHONE_NUMBER_ID: ${META_PHONE_NUMBER_ID:-}
+      META_APP_SECRET: ${META_APP_SECRET:-}
+      META_VERIFY_TOKEN: ${META_VERIFY_TOKEN:-}
     # sem porta publicada: só o "web" fala com a API (e por isso dá para confiar no IP que ele informa)
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8000/api/saude', timeout=2)"]
@@ -43,5 +52,49 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # ---- só sobe com: docker compose --profile whatsapp up -d ----
+  evolution:
+    # WhatsApp pelo protocolo do WhatsApp Web. Grátis, mas não oficial: use um número dedicado.
+    image: evoapicloud/evolution-api:v2.3.8
+    profiles: ["whatsapp"]
+    environment:
+      SERVER_URL: http://evolution:8080
+      AUTHENTICATION_API_KEY: ${EVOLUTION_API_KEY:-}
+      DATABASE_ENABLED: "true"
+      DATABASE_PROVIDER: postgresql
+      DATABASE_CONNECTION_URI: postgresql://evolution:${EVOLUTION_DB_SENHA:-evolution}@evolution-db:5432/evolution?schema=public
+      DATABASE_CONNECTION_CLIENT_NAME: central
+      DATABASE_SAVE_DATA_INSTANCE: "true"
+      DATABASE_SAVE_DATA_NEW_MESSAGE: "true"   # sem isso os recibos (entregue/lida) não chegam
+      DATABASE_SAVE_MESSAGE_UPDATE: "true"
+      CACHE_REDIS_ENABLED: "false"
+      CACHE_LOCAL_ENABLED: "true"
+      CONFIG_SESSION_PHONE_CLIENT: Central de Atendimento
+      LOG_LEVEL: ERROR,WARN
+    # sem porta publicada: só a API da central fala com ela, e ela só fala com a API
+    volumes:
+      - evolution_instancias:/evolution/instances
+    depends_on:
+      evolution-db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  evolution-db:
+    image: postgres:16-alpine
+    profiles: ["whatsapp"]
+    environment:
+      POSTGRES_USER: evolution
+      POSTGRES_PASSWORD: ${EVOLUTION_DB_SENHA:-evolution}
+      POSTGRES_DB: evolution
+    volumes:
+      - evolution_db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U evolution"]
+      interval: 3s
+      retries: 20
+    restart: unless-stopped
+
 volumes:
   db_data:
+  evolution_db:
+  evolution_instancias:
